@@ -3,7 +3,7 @@ on: workflow_dispatch
 
 jobs:
   build:
-    runs-on: ubuntu-20.04
+    runs-on: ubuntu-22.04
     env:
       CCACHE_COMPILERCHECK: "%compiler% -dumpmachine; %compiler% -dumpversion"
       CCACHE_NOHASHDIR: "true"
@@ -12,33 +12,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v3
-
-      - uses: DamianReeves/write-file-action@master
-        with:
-          path: ./API_KEYS
-          contents: |
-            APP_ID = 6
-            APP_HASH = "eb06d4abfb49dc3eeb1aeb98ae0f581e"
-            MAPS_V2_API = 0
-
-            SIGNING_KEY_PASSWORD = ${{ secrets.SIGNING_KEY_PASSWORD }}
-            SIGNING_KEY_ALIAS = ${{ secrets.SIGNING_KEY_ALIAS }}
-            SIGNING_KEY_STORE_PASSWORD = ${{ secrets.SIGNING_KEY_PASSWORD }}
-          write-mode: overwrite
-
-      - name: Write google-services.json
-        uses: timheuer/base64-to-file@v1.2
-        with:
-          fileName: google-services.json
-          fileDir: ./TMessagesProj
-          encodedString: ${{ secrets.GOOGLE_SERVICES_JSON_FILE_IN_BASE64 }}
-
-      - name: Write signing keystore file
-        uses: timheuer/base64-to-file@v1.2
-        with:
-          fileName: extera.jks
-          fileDir: ./TMessagesProj/config
-          encodedString: ${{ secrets.SIGNING_KEYSTORE_FILE_IN_BASE64 }}
 
       - name: Update packages
         run: sudo apt-get update
@@ -71,35 +44,36 @@ jobs:
 
       - name: Prepare Environment
         run: |
-          echo "Removing large packages"
           sudo apt-get update
-          sudo apt-get remove -y '^llvm-.*'
-          sudo apt-get remove -y 'php.*'
-          sudo apt-get remove -y '^mongodb-.*'
-          sudo apt-get remove -y '^mysql-.*'
-          sudo apt-get remove -y azure-cli firefox mono-devel libgl1-mesa-dri
-          sudo apt-get autoremove -y
-          sudo apt-get clean
+          sudo apt-get install -y bison gcc make curl ninja-build ccache
 
-          echo "Removing large directories"
-          sudo rm -rf /usr/share/dotnet/
-          sudo rm -rf /usr/local/graalvm/
-          sudo rm -rf /usr/local/.ghcup/
-          sudo rm -rf /usr/local/share/powershell
-          sudo rm -rf /usr/local/share/chromium
-          sudo rm -rf /usr/local/lib/node_modules
-          df -h
+      - name: Find and run gradlew to build debug APK
+        # This step finds the first gradlew in the repo, makes it executable, and runs it.
+        run: |
+          set -e
+          echo "Looking for gradlew in repository..."
+          GRADLEW_PATH=$(find . -type f -name gradlew | head -n 1 || true)
+          if [ -z "$GRADLEW_PATH" ]; then
+            echo "ERROR: gradlew not found in repository."
+            echo "Contents of repo root:"
+            ls -la
+            exit 1
+          fi
+          echo "Found gradlew at: $GRADLEW_PATH"
+          chmod +x "$GRADLEW_PATH"
+          echo "Running gradlew to build debug APK for TMessagesProj..."
+          # Use -p TMessagesProj to run the build for that module regardless of wrapper location
+          "$GRADLEW_PATH" -p TMessagesProj assembleDebug --no-daemon --console=plain
 
-          sudo apt-get install bison gcc make curl ninja-build ccache -y
-
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
-
-      - name: Build with Gradle
-        run: ./gradlew assembleAfatRelease
+      - name: Show build outputs for debugging
+        run: |
+          echo "Listing APK output directories:"
+          ls -R TMessagesProj/**/build/outputs/apk || true
+          echo "Listing any APK files found:"
+          find TMessagesProj -type f -name "*.apk" -print || true
 
       - name: Upload
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v4
         with:
           name: Release APK
-          path: TMessagesProj/build/outputs/apk/afat/release/*.apk
+          path: TMessagesProj/**/build/outputs/apk/**/*.apk
